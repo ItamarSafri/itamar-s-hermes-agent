@@ -1,0 +1,33 @@
+# Browser surfaces and APIs
+
+## Three existing paths
+
+| Path | Actual source and purpose | Assessment |
+| --- | --- | --- |
+| Hermes Webapp | `hermes_cli/main.py:cmd_webapp` forwards to `webapp_launcher.py`. `gateway/webapp_listener.py:webapp_settings` resolves `webapp.enabled`, `host`, `port`, `public_url`. `gateway/run_api.py:start_gateway_api` mounts the browser-hosted Desktop bundle. `apps/desktop/scripts/build-webapp.mjs` builds it. | Preferred daily browser surface. Retain the shared renderer and its build when skipping Electron as a deployment target. |
+| Admin dashboard | `hermes_cli/web_server.py` mounts FastAPI routes and the SPA. `web/src/pages/ChatPage.tsx` hosts xterm over `/api/pty`, with sidecar events and image paste. `SessionsPage.tsx` uses `/api/sessions` and `/api/sessions/search`. `web_server_dashboard.py:_mount_plugin_api_routes` mounts enabled plugin APIs. | Use for admin, history, Memory Wiki and terminal fallback. Reduce UI changes until testing shows where the two surfaces need better discoverability. |
+| OpenAI-compatible gateway API | `gateway/platforms/api_server.py:APIServerAdapter` and `api_server_openai_routes.py` implement `/v1/models`, `/v1/chat/completions`, `/v1/responses`, streaming and additional sessions/runs APIs. | Useful compatibility adapter for external clients. Standard completion calls alone do not carry Hermes history management, tool approval UX, projects, Wiki or owner-led reconnect. Keep off until a consumer needs it. |
+
+## Desired experience
+
+| Capability | Evidence and gap |
+| --- | --- |
+| Conversation and stream | Webapp serves the Desktop renderer using structured RPC. `tui_gateway/methods_session.py` and `tui_gateway/methods_prompt.py` cover list/resume and `prompt.submit`. `tui_gateway/contracts/events.py` defines structured events. Existing Webapp tests cover a running turn reopen and attach. Confirm desktop/mobile end-to-end parity, cancel and reconnect. |
+| Search and management | Dashboard session REST includes list, text search, timeline, archive/pin/title mutations, delete, export and around-message reads. Verify how the Webapp exposes global search, archive and deletion on a phone before adding views. Core search is lexical. |
+| Models | Dashboard Models page and model routes coexist with structured model switching and model-pill tests in `apps/desktop/e2e/core/`. Show approved primary choices and clear fallback status. |
+| Projects | `hermes_cli/projects_db.py` already stores projects and folders. `tui_gateway/methods_projects.py` supplies project RPC and trees, and `/api/chat/workspaces` reads projects, repository roots and defaults. Reuse these interfaces for project context. Confirm workspace and session authorization for remote browsers. |
+| Attachments and tools | `hermes_cli/web_routers/uploads.py:upload_chat_file` stages limited owner-only files for `file.attach` behind a surface policy. Embedded dashboard chat has a separate image path. Structured events include tool progress and approval flows. Validate reconnect and deny behavior for approved tools and confirm which attachment formats each path accepts. |
+| Wiki and citations | The catalog plugin has a dashboard tab and optional native Desktop contribution at the assessed pin. Verify bundle import, consent and navigation in Webapp. Use the dashboard tab initially if browser Desktop parity is incomplete. Typed insights, source citations and emerging-idea UI need the companion knowledge plugin. |
+| Mobile and accessibility | Dashboard tests cover terminal focus and touch-specific code. Webapp reuses the Desktop renderer, so mobile layouts, touch, keyboard, link recovery and small-screen approval prompts are acceptance gates on actual devices. |
+
+## Auth and session continuity
+
+- Dashboard assembly in `hermes_cli/web_server.py` applies Host checks, loopback token enforcement, non-loopback gated auth and route policies. Webapp uses an independent listener configuration and browser credential/sign-in state. `hermes_cli/web_routers/webapp.py` mints short-lived one-use socket tickets. `hermes_cli/web_routers/chat_ws.py:gateway_ws` binds authenticated identity and profile authority before dispatching `/api/ws`. `gateway/webapp_listener.py` and `hermes_cli/web_server_surface.py` distinguish local launch and remote/gated surfaces. Preserve those distinctions behind a proxy, and test origin checks, signed-out access, sign-out while a socket is open, and scoped uploads.
+- The gateway API independently validates `API_SERVER_KEY` and its listener settings. Do not put an operator credential in client-side frontend config. Start remote access through a trusted private path, with approved Webapp auth for the chosen URL. Use a dedicated Linux service identity and scoped workspace mounts for tool execution.
+- Webapp and Telegram can see authorized history when they resolve the same profile. Telegram routes from chat/topic/source, CLI can resume an eligible local session, and structured clients use ownership and lease semantics. Existing CLI `/handoff <platform>` in `hermes_cli/cli_commands_handoff.py` requests a transfer through the coordination store. Verify actual Telegram adoption and browser reopen. Offer shared read/search first. Enable cross-surface writable continuity only with documented handoff, approval routing and concurrency semantics.
+
+## Adaptation decision
+
+Use stock Webapp as baseline and prefer small settings, plugin contributions and targeted upstream-compatible UI changes. Exercise actual `session.resume`, turn submission, interrupts, event replay and authorization before considering a new client. If Webapp gaps outweigh reuse, design only the missing view against current profile-scoped interfaces and avoid additional transcript ownership. Open WebUI can connect to the compatibility API for basic chat, but integrating canonical source links, approvals and project state would add adapter work and another chat-history surface. Compatibility is an inference from the published protocol and local routes, with no live Open WebUI pairing performed. [Open WebUI provider connection contract](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible/)
+
+Existing verification targets include `tests/gateway/test_gateway_serves_webapp.py`, `tests/hermes_cli/test_webapp_upload_security.py`, `test_webapp_ticket_profile.py`, `test_webapp_sign_out_sockets.py`, dashboard auth E2E and the Webapp E2E specs under `apps/desktop/e2e/core/`. Check safe public-URL/proxy configuration and desktop plus mobile ergonomics in the first approved deployment.
